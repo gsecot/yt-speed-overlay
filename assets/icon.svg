@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Speed Overlay for YouTube">
+	<title>Speed Overlay for YouTube</title>
+	<rect width="128" height="128" rx="28" fill="#0f0f0f"/>
+	<g fill="#3ea6ff" stroke="#3ea6ff" stroke-width="8" stroke-linejoin="round">
+		<path d="M30 38 62 64 30 90Z"/>
+		<path d="M66 38 98 64 66 90Z"/>
+	</g>
+</svg>
