@@ -2,6 +2,16 @@
 	const NORMAL_RATE = 1;
 	const RATES = [1.5, 2];
 	const HOST_ID = "yt-speed-overlay-host";
+	/** How long a keyboard shortcut shows the buttons while the controls are hidden. */
+	const FLASH_MS = 1200;
+
+	// Alt+1 and Alt+2 (Option on a Mac) toggle the first and second rate. YouTube
+	// uses plain digits to seek, and Shift+digit types a digit on layouts such as
+	// AZERTY, so Alt is the modifier left free. event.code names the physical key,
+	// so the shortcut is the same on every keyboard layout.
+	const SHORTCUT_CODES = ["Digit1", "Digit2"];
+	const IS_MAC = /Mac/.test(navigator.platform);
+	const MODIFIER = IS_MAC ? "⌥" : "Alt+";
 
 	/**
 	 * The rate the overlay is currently forcing, or NORMAL_RATE when off. Only one
@@ -16,6 +26,7 @@
 	let player = null;
 	let video = null;
 	let autohideObserver = null;
+	let flashTimer = 0;
 
 	const STYLE = `
     :host {
@@ -32,6 +43,9 @@
     }
     :host([data-hidden="true"]) {
       opacity: 0;
+    }
+    :host([data-flash="true"]) {
+      opacity: 1;
     }
     button {
       pointer-events: auto;
@@ -94,9 +108,10 @@
 		for (const [rate, button] of buttons) {
 			const isActive = activeRate === rate;
 			button.dataset.active = String(isActive);
+			const shortcut = `${MODIFIER}${RATES.indexOf(rate) + 1}`;
 			button.title = isActive
-				? "Back to normal speed"
-				: `Play at ${label(rate)} speed`;
+				? `Back to normal speed (${shortcut})`
+				: `Play at ${label(rate)} speed (${shortcut})`;
 			button.setAttribute("aria-pressed", String(isActive));
 		}
 	}
@@ -206,5 +221,52 @@
 	});
 
 	document.addEventListener("yt-navigate-finish", scheduleAttach);
+
+	/** Shows the buttons for a moment, so a shortcut used while they are hidden still gives feedback. */
+	function flash() {
+		host.dataset.flash = "true";
+		clearTimeout(flashTimer);
+		flashTimer = setTimeout(() => {
+			host.dataset.flash = "false";
+		}, FLASH_MS);
+	}
+
+	function isTyping(event) {
+		const target = event.composedPath()[0];
+		return (
+			target instanceof Element &&
+			(target.isContentEditable ||
+				target.matches("input, textarea, select, [contenteditable]"))
+		);
+	}
+
+	// Capture phase, so the shortcut is handled before YouTube's own key handlers.
+	window.addEventListener(
+		"keydown",
+		(event) => {
+			const index = SHORTCUT_CODES.indexOf(event.code);
+			// AltGr reports as Ctrl+Alt on Windows; leave it to type characters.
+			if (
+				index === -1 ||
+				!event.altKey ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.shiftKey ||
+				event.repeat ||
+				isTyping(event) ||
+				!attach() ||
+				// On Shorts the regular player stays in the page, hidden, while the
+				// Short plays in a player of its own: never change a hidden video.
+				player.checkVisibility?.() === false
+			)
+				return;
+			event.preventDefault();
+			event.stopPropagation();
+			const rate = RATES[index];
+			setRate(activeRate === rate ? NORMAL_RATE : rate);
+			flash();
+		},
+		true,
+	);
 	attach();
 })();

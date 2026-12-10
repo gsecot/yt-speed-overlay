@@ -1,7 +1,8 @@
 # Speed Overlay for YouTube
 
-A minimal Chrome (MV3) extension that adds two buttons, `1.5x` and `2x`, on
-the YouTube player: one click to speed up, one click to go back to normal.
+A minimal Chrome and Firefox (MV3) extension that adds two buttons, `1.5x`
+and `2x`, on the YouTube player: one click to speed up, one click to go back
+to normal.
 It needs no permissions beyond running on `www.youtube.com`, and it collects
 nothing.
 
@@ -16,24 +17,41 @@ nothing.
 - The speed is **not** sticky: every new video (and every ad break) starts at
   normal speed, and both buttons reset to off.
 - Changing the speed from YouTube's own menu updates the buttons too.
+- **Alt+1** toggles `1.5x` and **Alt+2** toggles `2x` (**Option+1** and
+  **Option+2** on a Mac), even while the buttons are hidden or the video is
+  fullscreen; the buttons then show up for a moment. The shortcuts use the
+  physical keys, so they work on any keyboard layout, and they do nothing
+  while you type in a text field. On Linux, where browsers may use Alt+1…8 to
+  switch tabs, the browser can take the shortcut first.
+
+### Where it works
+
+- Videos on `www.youtube.com`, and YouTube videos embedded in other websites
+  through `www.youtube.com/embed`.
+- Not on Shorts, which play in a player of their own, not on privacy-enhanced
+  embeds (`youtube-nocookie.com`), and not on the mobile site
+  (`m.youtube.com`).
 
 ## Install
 
-There is no Chrome Web Store release yet; load it from source:
+There is no store release yet; load it from source. Clone the repository:
 
-1. Clone the repository:
+```sh
+git clone https://github.com/gsecot/yt-speed-overlay.git
+```
 
-   ```sh
-   git clone https://github.com/gsecot/yt-speed-overlay.git
-   ```
+`src/` is the extension as is, with no build step.
 
-2. Open `chrome://extensions`, turn on **Developer mode** and press
-   **Load unpacked**.
-3. Pick the repository's `src/` folder.
-4. Reload any YouTube tab that was already open.
-
-`src/` is the extension as is, with no build step: after a `git pull`, press
+**Chrome:** open `chrome://extensions`, turn on **Developer mode**, press
+**Load unpacked** and pick the `src/` folder. After a `git pull`, press
 **Reload** on the extension's card.
+
+**Firefox** (142 or later): open `about:debugging#/runtime/this-firefox`, press
+**Load Temporary Add-on…** and pick `src/manifest.json`. Firefox removes
+temporary add-ons when it quits; for a permanent install, use the store
+release once it is out.
+
+Reload any YouTube tab that was already open.
 
 ## How it works
 
@@ -59,7 +77,7 @@ npm install
 npm test           # Vitest + jsdom tests of the overlay
 npm run check      # Biome lint and format check
 npm run icons      # regenerate PNG icons from assets/icon.svg
-npm run package    # zip src/ for the Chrome Web Store
+npm run package    # zip src/ for the Chrome Web Store and Firefox Add-ons
 ```
 
 See [RELEASE.md](RELEASE.md) for cutting a release.
