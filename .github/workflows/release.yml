@@ -40,4 +40,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --title "Speed Overlay for YouTube $GITHUB_REF_NAME" \
             --generate-notes $prerelease \
-            "yt-speed-overlay-${GITHUB_REF_NAME#v}.zip"
+            "yt-speed-overlay-${GITHUB_REF_NAME#v}-chrome.zip" \
+            "yt-speed-overlay-${GITHUB_REF_NAME#v}-firefox.zip"
