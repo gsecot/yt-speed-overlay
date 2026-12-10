@@ -148,3 +148,75 @@ describe("overlay", () => {
 		expect(video.playbackRate).toBe(1);
 	});
 });
+
+// The layout YouTube uses for Shorts: the Short's own player, its controls in a
+// sibling layer, and the regular player left in the page, hidden.
+function loadShorts() {
+	const dom = new JSDOM(
+		`<div id="movie_player"><video></video></div>
+		<div id="player-container">
+			<div class="ytdReelVideoRendererPlayerControls"></div>
+			<div id="shorts-player"><video></video></div>
+		</div>`,
+		{ runScripts: "outside-only", pretendToBeVisual: true },
+	);
+	const { document } = dom.window;
+	const movie = document.querySelector("#movie_player");
+	movie.checkVisibility = () => false;
+	dom.window.eval(script);
+	const shorts = document.querySelector("#shorts-player");
+	const controls = document.querySelector(
+		".ytdReelVideoRendererPlayerControls",
+	);
+	const host = document.querySelector("#yt-speed-overlay-shorts-host");
+	const key = (code) => {
+		const keydown = new dom.window.KeyboardEvent("keydown", {
+			code,
+			altKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		document.body.dispatchEvent(keydown);
+		return keydown;
+	};
+	return {
+		movieVideo: movie.querySelector("video"),
+		shorts,
+		shortsVideo: shorts.querySelector("video"),
+		controls,
+		host,
+		buttons: () =>
+			[...host.shadowRoot.querySelectorAll("button")].map((b) => b.textContent),
+		key,
+	};
+}
+
+describe("Shorts", () => {
+	it("adds a single 2x button to the Short's player", () => {
+		const { shorts, host, buttons } = loadShorts();
+		expect(host.parentElement).toBe(shorts);
+		expect(buttons()).toEqual(["2x"]);
+	});
+
+	it("toggles the Short with Alt+2 and leaves the hidden player alone", () => {
+		const { shortsVideo, movieVideo, key } = loadShorts();
+		key("Digit2");
+		expect(shortsVideo.playbackRate).toBe(2);
+		expect(movieVideo.playbackRate).toBe(1);
+	});
+
+	it("ignores Alt+1, which has no button on Shorts", () => {
+		const { shortsVideo, movieVideo, key } = loadShorts();
+		expect(key("Digit1").defaultPrevented).toBe(false);
+		expect(shortsVideo.playbackRate).toBe(1);
+		expect(movieVideo.playbackRate).toBe(1);
+	});
+
+	it("shows and hides with the Short's own controls", async () => {
+		const { controls, host } = loadShorts();
+		expect(host.dataset.hidden).toBe("true");
+		controls.classList.add("ytdReelVideoRendererShowPlayerControls");
+		await Promise.resolve();
+		expect(host.dataset.hidden).toBe("false");
+	});
+});

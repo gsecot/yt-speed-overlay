@@ -28,9 +28,11 @@ nothing.
 
 - Videos on `www.youtube.com`, and YouTube videos embedded in other websites
   through `www.youtube.com/embed`.
-- Not on Shorts, which play in a player of their own, not on privacy-enhanced
-  embeds (`youtube-nocookie.com`), and not on the mobile site
-  (`m.youtube.com`).
+- **Shorts** get a single `2x` button, right under the Short's own controls in
+  the top-right corner, shown and hidden together with them; **Alt+2** works
+  there too.
+- Not on privacy-enhanced embeds (`youtube-nocookie.com`) and not on the mobile
+  site (`m.youtube.com`).
 
 ## Install
 
@@ -56,8 +58,10 @@ Reload any YouTube tab that was already open.
 ## How it works
 
 `src/content.js` is a content script that runs on `www.youtube.com`. It waits
-for the player (`#movie_player`), which YouTube builds after the page loads and
-keeps across in-app navigation, and adds the buttons inside it. A shadow DOM
+for the players, which YouTube builds after the page loads and keeps across
+in-app navigation, and adds the buttons inside them: `#movie_player` for
+regular videos, and `#shorts-player`, which YouTube moves from one Short to the
+next, for Shorts. A shadow DOM
 keeps YouTube's stylesheets away from them. The buttons set the video's
 `playbackRate` and listen to the video's own events to stay in sync with the
 speed menu and to reset on every new video.

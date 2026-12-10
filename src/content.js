@@ -1,39 +1,61 @@
 (() => {
 	const NORMAL_RATE = 1;
-	const RATES = [1.5, 2];
-	const HOST_ID = "yt-speed-overlay-host";
 	/** How long a keyboard shortcut shows the buttons while the controls are hidden. */
 	const FLASH_MS = 1200;
 
-	// Alt+1 and Alt+2 (Option on a Mac) toggle the first and second rate. YouTube
-	// uses plain digits to seek, and Shift+digit types a digit on layouts such as
+	// Alt+1 toggles 1.5x and Alt+2 toggles 2x (Option on a Mac). YouTube uses
+	// plain digits to seek, and Shift+digit types a digit on layouts such as
 	// AZERTY, so Alt is the modifier left free. event.code names the physical key,
 	// so the shortcut is the same on every keyboard layout.
-	const SHORTCUT_CODES = ["Digit1", "Digit2"];
+	const SHORTCUTS = new Map([
+		["Digit1", 1.5],
+		["Digit2", 2],
+	]);
 	const IS_MAC = /Mac/.test(navigator.platform);
 	const MODIFIER = IS_MAC ? "⌥" : "Alt+";
 
 	/**
-	 * The rate the overlay is currently forcing, or NORMAL_RATE when off. Only one
-	 * rate can be active at a time. It is never persisted, so every new video
-	 * starts at normal speed.
+	 * The two players the overlay knows. Regular videos (and embeds) play in
+	 * #movie_player; Shorts play in a separate #shorts-player, while #movie_player
+	 * stays in the page, hidden.
 	 */
-	let activeRate = NORMAL_RATE;
+	const PLAYERS = [
+		{
+			hostId: "yt-speed-overlay-host",
+			selector: "#movie_player",
+			rates: [1.5, 2],
+			position: "top: 50px; right: 50px;",
+			// The player hides its own controls by adding ytp-autohide to itself.
+			controls: (player) => player,
+			controlsHidden: (player) =>
+				player.classList.contains("ytp-autohide") &&
+				!player.classList.contains("ytp-touch-mode"),
+		},
+		{
+			hostId: "yt-speed-overlay-shorts-host",
+			selector: "#shorts-player",
+			rates: [2],
+			// Right under the Short's own top controls: a row of 48px buttons, 16px
+			// from the top and from the right edge of the player.
+			position: "top: 72px; right: 16px;",
+			// A Short's top controls live outside the player, in a sibling layer
+			// that gets a "show" class while the pointer is over the Short. Without
+			// that layer (YouTube renamed it, say), the button simply stays visible.
+			controls: (player) =>
+				player
+					.closest("#player-container")
+					?.querySelector(".ytdReelVideoRendererPlayerControls") ?? null,
+			controlsHidden: (_player, controls) =>
+				!controls.classList.contains("ytdReelVideoRendererShowPlayerControls"),
+		},
+	];
 
-	let host = null;
-	/** @type {Map<number, HTMLButtonElement>} */
-	const buttons = new Map();
-	let player = null;
-	let video = null;
-	let autohideObserver = null;
-	let flashTimer = 0;
-
-	const STYLE = `
+	function style(position) {
+		return `
     :host {
       all: initial;
       position: absolute;
-      top: 50px;
-      right: 50px;
+      ${position}
       z-index: 60;
       display: flex;
       gap: 6px;
@@ -72,145 +94,200 @@
       color: #0f0f0f;
     }
   `;
+	}
 
 	function label(rate) {
 		return `${rate}x`;
 	}
 
-	function buildOverlay() {
-		const el = document.createElement("div");
-		el.id = HOST_ID;
-		// Shadow DOM keeps YouTube's own stylesheets from reaching the buttons.
-		const shadow = el.attachShadow({ mode: "open" });
-
-		const style = document.createElement("style");
-		style.textContent = STYLE;
-		shadow.append(style);
-
-		for (const rate of RATES) {
-			const button = document.createElement("button");
-			button.type = "button";
-			button.textContent = label(rate);
-			button.addEventListener("click", (event) => {
-				event.stopPropagation();
-				// Clicking the active rate goes back to normal; clicking the other one
-				// switches to it, which turns the first off.
-				setRate(activeRate === rate ? NORMAL_RATE : rate);
-			});
-			buttons.set(rate, button);
-			shadow.append(button);
-		}
-
-		return el;
+	function shortcutFor(rate) {
+		for (const [code, shortcutRate] of SHORTCUTS)
+			if (shortcutRate === rate) return `${MODIFIER}${code.slice(-1)}`;
+		return "";
 	}
 
-	function render() {
-		for (const [rate, button] of buttons) {
-			const isActive = activeRate === rate;
-			button.dataset.active = String(isActive);
-			const shortcut = `${MODIFIER}${RATES.indexOf(rate) + 1}`;
-			button.title = isActive
-				? `Back to normal speed (${shortcut})`
-				: `Play at ${label(rate)} speed (${shortcut})`;
-			button.setAttribute("aria-pressed", String(isActive));
-		}
-	}
+	/** One set of buttons, bound to one kind of player. */
+	function createOverlay(config) {
+		/**
+		 * The rate the overlay is currently forcing, or NORMAL_RATE when off. Only
+		 * one rate can be active at a time. It is never persisted, so every new
+		 * video starts at normal speed.
+		 */
+		let activeRate = NORMAL_RATE;
+		let host = null;
+		/** @type {Map<number, HTMLButtonElement>} */
+		const buttons = new Map();
+		let player = null;
+		let video = null;
+		let controls = null;
+		let autohideObserver = null;
+		let flashTimer = 0;
 
-	function setRate(rate) {
-		activeRate = rate;
-		if (video) video.playbackRate = rate;
-		render();
-	}
+		function build() {
+			const el = document.createElement("div");
+			el.id = config.hostId;
+			// Shadow DOM keeps YouTube's own stylesheets from reaching the buttons.
+			const shadow = el.attachShadow({ mode: "open" });
 
-	/** Keep the buttons in sync when the speed is changed from YouTube's own menu. */
-	function syncFromVideo() {
-		const next = RATES.includes(video.playbackRate)
-			? video.playbackRate
-			: NORMAL_RATE;
-		if (next !== activeRate) {
-			activeRate = next;
-			render();
-		}
-	}
+			const css = document.createElement("style");
+			css.textContent = style(config.position);
+			shadow.append(css);
 
-	/** A new video (or an ad) starts at normal speed; the buttons must say so. */
-	function onLoadStart() {
-		if (activeRate !== NORMAL_RATE) {
-			activeRate = NORMAL_RATE;
-			render();
-		}
-	}
-
-	/** Mirror the player's own control-bar autohide. */
-	function watchAutohide() {
-		if (autohideObserver) autohideObserver.disconnect();
-
-		const sync = () => {
-			const hidden =
-				player.classList.contains("ytp-autohide") &&
-				!player.classList.contains("ytp-touch-mode");
-			host.dataset.hidden = String(hidden);
-		};
-
-		autohideObserver = new MutationObserver(sync);
-		autohideObserver.observe(player, {
-			attributes: true,
-			attributeFilter: ["class"],
-		});
-		sync();
-	}
-
-	function isAttached() {
-		return Boolean(
-			host?.isConnected &&
-				player?.isConnected &&
-				video?.isConnected &&
-				player.contains(video),
-		);
-	}
-
-	function attach() {
-		// The observer below fires constantly on YouTube; bail out before touching
-		// the DOM whenever the overlay is already where it belongs.
-		if (isAttached()) return true;
-
-		const nextPlayer = document.querySelector("#movie_player");
-		const nextVideo = nextPlayer?.querySelector("video");
-		if (!nextPlayer || !nextVideo) return false;
-
-		if (nextVideo !== video) {
-			if (video) {
-				video.removeEventListener("ratechange", syncFromVideo);
-				video.removeEventListener("loadstart", onLoadStart);
+			for (const rate of config.rates) {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.textContent = label(rate);
+				button.addEventListener("click", (event) => {
+					event.stopPropagation();
+					// Clicking the active rate goes back to normal; clicking the other one
+					// switches to it, which turns the first off.
+					toggle(rate);
+				});
+				buttons.set(rate, button);
+				shadow.append(button);
 			}
-			video = nextVideo;
-			video.addEventListener("ratechange", syncFromVideo);
-			video.addEventListener("loadstart", onLoadStart);
+
+			return el;
 		}
 
-		player = nextPlayer;
-		if (!host) host = buildOverlay();
+		function render() {
+			for (const [rate, button] of buttons) {
+				const isActive = activeRate === rate;
+				button.dataset.active = String(isActive);
+				const shortcut = shortcutFor(rate);
+				button.title = isActive
+					? `Back to normal speed (${shortcut})`
+					: `Play at ${label(rate)} speed (${shortcut})`;
+				button.setAttribute("aria-pressed", String(isActive));
+			}
+		}
 
-		// Living inside #movie_player is what keeps the buttons visible in fullscreen.
-		if (host.parentElement !== player) {
-			player.appendChild(host);
+		function setRate(rate) {
+			activeRate = rate;
+			if (video) video.playbackRate = rate;
+			render();
+		}
+
+		function toggle(rate) {
+			setRate(activeRate === rate ? NORMAL_RATE : rate);
+		}
+
+		/** Keep the buttons in sync when the speed is changed from YouTube's own menu. */
+		function syncFromVideo() {
+			const next = config.rates.includes(video.playbackRate)
+				? video.playbackRate
+				: NORMAL_RATE;
+			if (next !== activeRate) {
+				activeRate = next;
+				render();
+			}
+		}
+
+		/** A new video (or an ad) starts at normal speed; the buttons must say so. */
+		function onLoadStart() {
+			if (activeRate !== NORMAL_RATE) {
+				activeRate = NORMAL_RATE;
+				render();
+			}
+		}
+
+		/** Mirror the player's own controls autohide. */
+		function watchAutohide() {
+			autohideObserver?.disconnect();
+			autohideObserver = null;
+			controls = config.controls(player);
+			if (!controls) {
+				host.dataset.hidden = "false";
+				return;
+			}
+
+			const sync = () => {
+				host.dataset.hidden = String(config.controlsHidden(player, controls));
+			};
+
+			autohideObserver = new MutationObserver(sync);
+			autohideObserver.observe(controls, {
+				attributes: true,
+				attributeFilter: ["class"],
+			});
+			sync();
+		}
+
+		function isAttached() {
+			return Boolean(
+				host?.isConnected &&
+					player?.isConnected &&
+					video?.isConnected &&
+					player.contains(video) &&
+					// YouTube moves the Shorts player from one Short to the next, and
+					// each Short has its own controls layer.
+					config.controls(player) === controls,
+			);
+		}
+
+		function attach() {
+			// The observer below fires constantly on YouTube; bail out before touching
+			// the DOM whenever the overlay is already where it belongs.
+			if (isAttached()) return true;
+
+			const nextPlayer = document.querySelector(config.selector);
+			const nextVideo = nextPlayer?.querySelector("video");
+			if (!nextPlayer || !nextVideo) return false;
+
+			if (nextVideo !== video) {
+				if (video) {
+					video.removeEventListener("ratechange", syncFromVideo);
+					video.removeEventListener("loadstart", onLoadStart);
+				}
+				video = nextVideo;
+				video.addEventListener("ratechange", syncFromVideo);
+				video.addEventListener("loadstart", onLoadStart);
+			}
+
+			player = nextPlayer;
+			if (!host) host = build();
+
+			// Living inside the player is what keeps the buttons visible in fullscreen.
+			if (host.parentElement !== player) player.appendChild(host);
 			watchAutohide();
+
+			syncFromVideo();
+			render();
+			return true;
 		}
 
-		syncFromVideo();
-		render();
-		return true;
+		/** The player is on screen: not a hidden #movie_player behind a Short. */
+		function isVisible() {
+			return attach() && player.checkVisibility?.() !== false;
+		}
+
+		/** Shows the buttons for a moment, so a shortcut used while they are hidden still gives feedback. */
+		function flash() {
+			host.dataset.flash = "true";
+			clearTimeout(flashTimer);
+			flashTimer = setTimeout(() => {
+				host.dataset.flash = "false";
+			}, FLASH_MS);
+		}
+
+		return { rates: config.rates, attach, isVisible, toggle, flash };
 	}
 
-	// The player is built after the document is ready and survives SPA navigation,
-	// so watch for it rather than assuming it exists now.
+	const overlays = PLAYERS.map(createOverlay);
+
+	function attachAll() {
+		for (const overlay of overlays) overlay.attach();
+	}
+
+	// The players are built after the document is ready and survive SPA
+	// navigation, so watch for them rather than assuming they exist now.
 	let scheduled = false;
 	function scheduleAttach() {
 		if (scheduled) return;
 		scheduled = true;
 		requestAnimationFrame(() => {
 			scheduled = false;
-			attach();
+			attachAll();
 		});
 	}
 
@@ -221,15 +298,6 @@
 	});
 
 	document.addEventListener("yt-navigate-finish", scheduleAttach);
-
-	/** Shows the buttons for a moment, so a shortcut used while they are hidden still gives feedback. */
-	function flash() {
-		host.dataset.flash = "true";
-		clearTimeout(flashTimer);
-		flashTimer = setTimeout(() => {
-			host.dataset.flash = "false";
-		}, FLASH_MS);
-	}
 
 	function isTyping(event) {
 		const target = event.composedPath()[0];
@@ -244,29 +312,31 @@
 	window.addEventListener(
 		"keydown",
 		(event) => {
-			const index = SHORTCUT_CODES.indexOf(event.code);
+			const rate = SHORTCUTS.get(event.code);
 			// AltGr reports as Ctrl+Alt on Windows; leave it to type characters.
 			if (
-				index === -1 ||
+				rate === undefined ||
 				!event.altKey ||
 				event.ctrlKey ||
 				event.metaKey ||
 				event.shiftKey ||
 				event.repeat ||
-				isTyping(event) ||
-				!attach() ||
-				// On Shorts the regular player stays in the page, hidden, while the
-				// Short plays in a player of its own: never change a hidden video.
-				player.checkVisibility?.() === false
+				isTyping(event)
 			)
 				return;
+			// Only the player on screen, and only a rate it offers: Shorts have 2x
+			// alone, and a hidden player's video must never change speed.
+			const overlay = overlays.find(
+				(candidate) => candidate.rates.includes(rate) && candidate.isVisible(),
+			);
+			if (!overlay) return;
 			event.preventDefault();
 			event.stopPropagation();
-			const rate = RATES[index];
-			setRate(activeRate === rate ? NORMAL_RATE : rate);
-			flash();
+			overlay.toggle(rate);
+			overlay.flash();
 		},
 		true,
 	);
-	attach();
+
+	attachAll();
 })();
